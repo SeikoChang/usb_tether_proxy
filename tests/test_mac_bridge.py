@@ -11,20 +11,28 @@ sys.path.insert(
 )
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../mac")))
 
-from bridge_core import BridgeConfig, HttpToSocks5Bridge, MacSystemProxyManager  # noqa: E402  # pylint: disable=import-error, wrong-import-position
-from socks5_core import ServerConfig, Socks5Server  # noqa: E402  # pylint: disable=import-error, wrong-import-position
+from bridge_core import (  # noqa: E402 # type: ignore
+    BridgeConfig,
+    HttpToSocks5Bridge,
+    MacSystemProxyManager,
+)  # pylint: disable=import-error, wrong-import-position
+
+from socks5_core import (  # noqa: E402 # type: ignore
+    ServerConfig,
+    Socks5Server,
+)  # pylint: disable=import-error, wrong-import-position
 
 
 class TestMacBridgeUnit(unittest.TestCase):
     """Tests HTTP target parsing and macOS network service detection."""
 
     def test_parse_http_target_connect(self) -> None:
-        host, port, path = HttpToSocks5Bridge.parse_http_target(
-            "CONNECT", "apple.com"
-        )
+        """Verifies CONNECT target without port defaults to 443."""
+        host, port, path = HttpToSocks5Bridge.parse_http_target("CONNECT", "apple.com")
         self.assertEqual((host, port, path), ("apple.com", 443, ""))
 
     def test_parse_http_target_get(self) -> None:
+        """Verifies GET target with explicit port and path is parsed correctly."""
         host, port, path = HttpToSocks5Bridge.parse_http_target(
             "GET", "http://example.com:8080/api/v1/status?ok=1"
         )
@@ -36,6 +44,7 @@ class TestMacBridgeUnit(unittest.TestCase):
     @patch("platform.system", return_value="Darwin")
     @patch("subprocess.run")
     def test_detect_iphone_service(self, mock_run, _mock_sys, _mock_which) -> None:
+        """Verifies iPhone USB network service is detected from mocked output."""
         mock_run.return_value.stdout = (
             "An asterisk (*) denotes that a network service is disabled.\n"
             "Wi-Fi\n"
@@ -50,6 +59,7 @@ class TestEndToEndBridgeIntegration(unittest.IsolatedAsyncioTestCase):
     """Integration test chaining Mac HTTP Bridge -> iPhone SOCKS5 -> Target."""
 
     async def asyncSetUp(self) -> None:
+        """Sets up mock target, SOCKS5, and bridge servers for integration testing."""
         # 1. Mock target server
         self.target_server = await asyncio.start_server(
             self._target_handler, "127.0.0.1", 0
@@ -89,6 +99,7 @@ class TestEndToEndBridgeIntegration(unittest.IsolatedAsyncioTestCase):
         self.bridge_port = self.bridge_listener.sockets[0].getsockname()[1]
 
     async def asyncTearDown(self) -> None:
+        """Closes all test servers and waits for them to shut down."""
         for srv in (
             self.bridge_listener,
             self.socks_listener,
@@ -101,6 +112,7 @@ class TestEndToEndBridgeIntegration(unittest.IsolatedAsyncioTestCase):
     async def _target_handler(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        """Echo handler that prefixes received data with TARGET_ACK:."""
         data = await reader.read(1024)
         writer.write(b"TARGET_ACK:" + data)
         await writer.drain()

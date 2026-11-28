@@ -39,6 +39,7 @@ class SingleLineStatusHandler(logging.StreamHandler):
     """Custom logging handler that renders metrics on a single overwriting line."""
 
     def emit(self, record: logging.LogRecord) -> None:
+        """Formats and writes a log record, overwriting the line on a TTY."""
         try:
             msg = self.format(record)
             if self.stream.isatty():
@@ -62,10 +63,12 @@ class ServerConfig:
     log_level: str = "INFO"
 
 
+# pylint: disable=too-few-public-methods
 class TrafficStats:
     """Tracks active connections and cumulative byte throughput."""
 
     def __init__(self) -> None:
+        """Initializes connection and byte throughput counters."""
         self.active_conns: int = 0
         self.total_conns: int = 0
         self.bytes_up: int = 0
@@ -85,6 +88,7 @@ class Socks5Server:
     """Asynchronous SOCKS5 Proxy Server supporting RFC 1929 authentication."""
 
     def __init__(self, config: ServerConfig) -> None:
+        """Initializes the SOCKS5 server with configuration, stats, and loggers."""
         self.config = config
         self.stats = TrafficStats()
         self.logger = logging.getLogger("Socks5Server")

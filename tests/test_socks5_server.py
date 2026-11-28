@@ -10,13 +10,14 @@ import unittest
 sys.path.insert(
     0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../iphone"))
 )
-from socks5_core import ServerConfig, Socks5Server, TrafficStats
+from socks5_core import ServerConfig, Socks5Server, TrafficStats  # type: ignore # noqa: E402
 
 
 class TestSocks5Server(unittest.IsolatedAsyncioTestCase):
     """Tests SOCKS5 authentication, error handling, and TCP payload tunneling."""
 
     async def asyncSetUp(self) -> None:
+        """Sets up echo server and SOCKS5 proxy server for testing."""
         self.echo_server = await asyncio.start_server(
             self._echo_handler, "127.0.0.1", 0
         )
@@ -37,6 +38,7 @@ class TestSocks5Server(unittest.IsolatedAsyncioTestCase):
         self.proxy_port = self.proxy_server.sockets[0].getsockname()[1]
 
     async def asyncTearDown(self) -> None:
+        """Closes proxy and echo servers after each test."""
         self.proxy_server.close()
         await self.proxy_server.wait_closed()
         self.echo_server.close()
@@ -46,6 +48,7 @@ class TestSocks5Server(unittest.IsolatedAsyncioTestCase):
     async def _echo_handler(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        """Echoes received data back to the client with ECHO: prefix."""
         data = await reader.read(1024)
         writer.write(b"ECHO:" + data)
         await writer.drain()

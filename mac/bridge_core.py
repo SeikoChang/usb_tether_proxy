@@ -42,6 +42,7 @@ class MacSystemProxyManager:
     """Manages macOS network service HTTP/HTTPS proxy configurations safely."""
 
     def __init__(self, host: str, port: int, service_name: Optional[str] = None):
+        """Initializes proxy manager with host, port, and optional service name."""
         self.host = host
         self.port = port
         self.logger = logging.getLogger("MacProxyMgr")
@@ -151,6 +152,7 @@ class HttpToSocks5Bridge:
     """Asynchronous HTTP/HTTPS proxy forwarding requests over authenticated SOCKS5."""
 
     def __init__(self, config: BridgeConfig) -> None:
+        """Initializes the bridge with the given configuration."""
         self.config = config
         self.logger = logging.getLogger("MacBridge")
 
@@ -174,9 +176,7 @@ class HttpToSocks5Bridge:
         )
         try:
             _, writer = await asyncio.wait_for(
-                asyncio.open_connection(
-                    self.config.iphone_ip, self.config.iphone_port
-                ),
+                asyncio.open_connection(self.config.iphone_ip, self.config.iphone_port),
                 timeout=3.0,
             )
             writer.close()
@@ -195,6 +195,7 @@ class HttpToSocks5Bridge:
 
     @staticmethod
     async def _safe_close(writer: Optional[asyncio.StreamWriter]) -> None:
+        """Safely closes a StreamWriter, ignoring transport errors."""
         if writer is None or writer.is_closing():
             return
         try:
@@ -205,6 +206,7 @@ class HttpToSocks5Bridge:
 
     @staticmethod
     def _optimize_socket(writer: asyncio.StreamWriter) -> None:
+        """Enables TCP_NODELAY on the underlying socket to reduce latency."""
         sock = writer.get_extra_info("socket")
         if sock is not None:
             try:
@@ -215,6 +217,7 @@ class HttpToSocks5Bridge:
     async def _pipe(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        """Relays data between two streams until EOF or connection error."""
         try:
             while True:
                 data = await reader.read(BUFFER_SIZE)
@@ -307,9 +310,7 @@ class HttpToSocks5Bridge:
             elif atyp == 0x04:
                 await reader.readexactly(18)
             else:
-                raise ConnectionError(
-                    "Invalid SOCKS5 address type: {}".format(atyp)
-                )
+                raise ConnectionError("Invalid SOCKS5 address type: {}".format(atyp))
 
             return reader, writer
         except Exception:
@@ -371,15 +372,15 @@ class HttpToSocks5Bridge:
                     host, port
                 )
             except Exception as exc:
-                self.logger.debug("Upstream tunnel error for %s:%s: %s", host, port, exc)
+                self.logger.debug(
+                    "Upstream tunnel error for %s:%s: %s", host, port, exc
+                )
                 client_writer.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
                 await client_writer.drain()
                 return
 
             if method.upper() == "CONNECT":
-                client_writer.write(
-                    b"HTTP/1.1 200 Connection Established\r\n\r\n"
-                )
+                client_writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 await client_writer.drain()
             else:
                 filtered: List[str] = [

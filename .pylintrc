@@ -1,0 +1,31 @@
+[MAIN]
+ignore=tests
+
+[BASIC]
+good-names=i,ex
+
+[FORMAT]
+max-line-length=100
+
+[TYPECHECK]
+
+[VARIABLE]
+
+[CLASSES]
+
+[SIMILARITIES]
+min-similarity-lines=50
+
+[MISCELLANEOUS]
+notes=FIXME,XXX,TODO
+
+[MESSAGES CONTROL]
+disable=
+    duplicate-code,
+    too-many-instance-attributes,
+    too-many-locals,
+    broad-exception-caught,
+    wrong-import-position,
+    import-error,
+    logging-fstring-interpolation,
+    consider-using-f-string
