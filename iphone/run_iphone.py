@@ -29,14 +29,20 @@ class IosBackgroundKeepAlive:
 
     def __init__(self) -> None:
         self.logger = logging.getLogger("IosKeepAlive")
+        self.logger.info("Initializing iOS background silent-audio keep-alive...")
         self.wav_path = os.path.join(tempfile.gettempdir(), "usb_proxy_keepalive.wav")
         self._proc: Optional[subprocess.Popen] = None
 
     def _create_silent_wav(self) -> None:
         """Generates a 1-second 8kHz 8-bit mono silent WAV file using stdlib."""
+        self.logger.info(
+            f"Generates a 1-second 8kHz 8-bit mono silent WAV file {self.wav_path} using stdlib, exit = {os.path.exists(self.wav_path)}"
+        )
         if os.path.exists(self.wav_path):
             return
-        logging.info("Creating silent WAV file for background keep-alive: %s", self.wav_path)
+        self.logger.info(
+            "Creating silent WAV file for background keep-alive: %s", self.wav_path
+        )
         with wave.open(self.wav_path, "w") as wf:
             wf.setnchannels(1)
             wf.setsampwidth(1)
@@ -46,7 +52,8 @@ class IosBackgroundKeepAlive:
 
     def start(self) -> bool:
         """Starts looping the silent WAV file in the background."""
-        if platform.system() != "Darwin":
+        self.logger.info(f"Starting iOS background silent-audio keep-alive..., system = {platform.system()}, which play = {shutil.which('play')}")
+        if platform.system() != "iOS":
             return False
 
         if not shutil.which("play"):
@@ -61,7 +68,7 @@ class IosBackgroundKeepAlive:
             )
             self._create_silent_wav()
             loop_cmd = f'while true; do play "{self.wav_path}"; done'
-            logging.info("Starting background silent-audio keep-alive loop...")
+            self.logger.info("Starting background silent-audio keep-alive loop...")
             self._proc = subprocess.Popen(
                 ["sh", "-c", loop_cmd],
                 stdout=subprocess.DEVNULL,
@@ -130,10 +137,20 @@ def main() -> int:
     )
     logger = logging.getLogger("CLI")
 
+    logger.info(
+        "Starting iOS Local SOCKS5 Proxy Server on %s:%s (User: '%s', Monitor: %s, Keep-Alive: %s)",
+        args.host,
+        args.port,
+        args.user,
+        not args.no_monitor,
+        not args.no_keepalive,
+    )
+
     keep_alive = IosBackgroundKeepAlive()
     atexit.register(keep_alive.stop)
 
     if not args.no_keepalive:
+        logger.info("Starting background silent-audio keep-alive...")
         keep_alive.start()
 
     config = ServerConfig(
