@@ -1,12 +1,88 @@
 #!/usr/bin/env python3
-"""CLI Entrypoint for the iOS Local SOCKS5 Proxy Server."""
+"""CLI Entrypoint for the iOS Local SOCKS5 Proxy Server.
+
+Includes an automatic background silent-audio keep-alive mechanism using
+a-Shell's built-in `play` command so the server continues running when the
+app is backgrounded or the iPhone screen is locked.
+
+Compatibility: Python 3.8+
+"""
 
 import argparse
 import asyncio
+import atexit
 import logging
+import os
+import platform
+import shutil
+import subprocess
 import sys
+import tempfile
+from typing import Optional
+import wave
 
 from socks5_core import ServerConfig, Socks5Server
+
+
+class IosBackgroundKeepAlive:
+    """Prevents iOS background suspension via silent WAV playback in a-Shell."""
+
+    def __init__(self) -> None:
+        self.logger = logging.getLogger("IosKeepAlive")
+        self.wav_path = os.path.join(tempfile.gettempdir(), "usb_proxy_keepalive.wav")
+        self._proc: Optional[subprocess.Popen] = None
+
+    def _create_silent_wav(self) -> None:
+        """Generates a 1-second 8kHz 8-bit mono silent WAV file using stdlib."""
+        if os.path.exists(self.wav_path):
+            return
+        with wave.open(self.wav_path, "w") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(1)
+            wf.setframerate(8000)
+            # 0x80 represents zero amplitude (silence) in 8-bit unsigned PCM
+            wf.writeframes(b"\x80" * 8000)
+
+    def start(self) -> bool:
+        """Starts looping the silent WAV file in the background."""
+        if platform.system() != "Darwin":
+            return False
+
+        if not shutil.which("play"):
+            self.logger.warning(
+                "a-Shell 'play' command not found. Background keep-alive skipped."
+            )
+            return False
+
+        try:
+            self._create_silent_wav()
+            loop_cmd = f'while true; do play "{self.wav_path}"; done'
+            self._proc = subprocess.Popen(
+                ["sh", "-c", loop_cmd],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self.logger.info(
+                "Background silent-audio keep-alive ENABLED (safe to lock screen or"
+                " switch apps)."
+            )
+            return True
+        except Exception as exc:
+            self.logger.warning(f"Failed to start background keep-alive: {exc}")
+            return False
+
+    def stop(self) -> None:
+        """Terminates the background audio loop cleanly."""
+        if self._proc is None:
+            return
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+            self.logger.info("Background keep-alive stopped.")
+        self._proc = None
 
 
 def parse_args() -> argparse.Namespace:
@@ -26,6 +102,11 @@ def parse_args() -> argparse.Namespace:
         "--no-monitor", action="store_true", help="Disable live status bar"
     )
     parser.add_argument(
+        "--no-keepalive",
+        action="store_true",
+        help="Disable background silent-audio keep-alive",
+    )
+    parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -35,7 +116,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
-    """Configures logging and runs the SOCKS5 server event loop."""
+    """Configures logging, starts background keep-alive, and runs the server."""
     args = parse_args()
     logging.basicConfig(
         level=getattr(logging, args.log_level),
@@ -43,6 +124,12 @@ def main() -> int:
         datefmt="%H:%M:%S",
     )
     logger = logging.getLogger("CLI")
+
+    keep_alive = IosBackgroundKeepAlive()
+    atexit.register(keep_alive.stop)
+
+    if not args.no_keepalive:
+        keep_alive.start()
 
     config = ServerConfig(
         host=args.host,
@@ -62,6 +149,8 @@ def main() -> int:
     except Exception as exc:
         logger.critical(f"Fatal server error: {exc}", exc_info=True)
         return 1
+    finally:
+        keep_alive.stop()
     return 0
 
 
