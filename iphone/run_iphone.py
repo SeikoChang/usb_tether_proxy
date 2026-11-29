@@ -14,87 +14,162 @@ import atexit
 import logging
 import os
 import platform
-import shutil
-import subprocess
 import sys
 import tempfile
-from typing import Optional
 import wave
+import ctypes
+import ctypes.util
 
 from socks5_core import ServerConfig, Socks5Server
 
 
 class IosBackgroundKeepAlive:
-    """Prevents iOS background suspension via silent WAV playback in a-Shell."""
+    """Uses iOS native AVAudioSession & AVAudioPlayer via ctypes (ARM64 ABI safe)."""
 
     def __init__(self) -> None:
         self.logger = logging.getLogger("IosKeepAlive")
-        self.logger.info("Initializing iOS background silent-audio keep-alive...")
         self.wav_path = os.path.join(tempfile.gettempdir(), "usb_proxy_keepalive.wav")
-        self._proc: Optional[subprocess.Popen] = None
+        self._player: Optional[int] = None
+        self._objc = None
+        self._msg_send_addr: int = 0
 
     def _create_silent_wav(self) -> None:
-        """Generates a 1-second 8kHz 8-bit mono silent WAV file using stdlib."""
-        self.logger.info(
-            f"Generates a 1-second 8kHz 8-bit mono silent WAV file {self.wav_path} using stdlib, exit = {os.path.exists(self.wav_path)}"
-        )
+        """Generates a 5-second 8kHz 8-bit mono silent WAV file."""
         if os.path.exists(self.wav_path):
             return
-        self.logger.info(
-            "Creating silent WAV file for background keep-alive: %s", self.wav_path
-        )
         with wave.open(self.wav_path, "w") as wf:
             wf.setnchannels(1)
             wf.setsampwidth(1)
             wf.setframerate(8000)
-            # 0x80 represents zero amplitude (silence) in 8-bit unsigned PCM
-            wf.writeframes(b"\x80" * 8000)
+            wf.writeframes(b"\x80" * 40000)
+
+    def _call_objc(self, target: int, sel_name: bytes, *args, argtypes=()):
+        """Invokes an Objective-C method safely on ARM64 without None restype issues."""
+        sel = self._objc.sel_registerName(sel_name)
+        # Always use c_void_p as restype to avoid CFUNCTYPE(None) quirks on iOS Python
+        proto = ctypes.CFUNCTYPE(
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, *argtypes
+        )
+        func = proto(self._msg_send_addr)
+        return func(target, sel, *args)
 
     def start(self) -> bool:
-        """Starts looping the silent WAV file in the background."""
-        self.logger.info(f"Starting iOS background silent-audio keep-alive..., system = {platform.system()}, which play = {shutil.which('play')}")
-        if platform.system() != "iOS":
-            return False
-
-        if not shutil.which("play"):
-            self.logger.warning(
-                "a-Shell 'play' command not found. Background keep-alive skipped."
-            )
+        """Configures AVAudioSession Playback category and starts hardware-looped AVAudioPlayer."""
+        self.logger.info("Attempting to start native AVAudioPlayer keep-alive..., system=%s, machine=%s", platform.system(), platform.machine())
+        if platform.system() != "iOS" or not platform.machine().startswith("iPhone"):
+            self.logger.warning("Native AVAudioPlayer keep-alive is only supported on iOS ARM64.")
             return False
 
         try:
-            self.logger.info(
-                "trying to create silent WAV file for background keep-alive (safe to lock screen or"
-            )
             self._create_silent_wav()
-            loop_cmd = f'while true; do play "{self.wav_path}"; done'
-            self.logger.info("Starting background silent-audio keep-alive loop...")
-            self._proc = subprocess.Popen(
-                ["sh", "-c", loop_cmd],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+
+            ctypes.cdll.LoadLibrary(
+                "/System/Library/Frameworks/AVFoundation.framework/AVFoundation"
             )
-            self.logger.info(
-                "Background silent-audio keep-alive ENABLED (safe to lock screen or"
-                " switch apps)."
+            objc_path = ctypes.util.find_library("objc") or "/usr/lib/libobjc.A.dylib"
+            self._objc = ctypes.cdll.LoadLibrary(objc_path)
+
+            self._objc.objc_getClass.restype = ctypes.c_void_p
+            self._objc.objc_getClass.argtypes = [ctypes.c_char_p]
+            self._objc.sel_registerName.restype = ctypes.c_void_p
+            self._objc.sel_registerName.argtypes = [ctypes.c_char_p]
+
+            # Resolve raw function pointer address of objc_msgSend
+            self._msg_send_addr = ctypes.cast(
+                self._objc.objc_msgSend, ctypes.c_void_p
+            ).value
+
+            # 1. Configure AVAudioSession sharedInstance -> Playback
+            session_cls = self._objc.objc_getClass(b"AVAudioSession")
+            session = self._call_objc(session_cls, b"sharedInstance")
+
+            ns_str_cls = self._objc.objc_getClass(b"NSString")
+            cat_str = self._call_objc(
+                ns_str_cls,
+                b"stringWithUTF8String:",
+                b"AVAudioSessionCategoryPlayback",
+                argtypes=(ctypes.c_char_p,),
             )
-            return True
+            self._call_objc(
+                session,
+                b"setCategory:error:",
+                cat_str,
+                None,
+                argtypes=(ctypes.c_void_p, ctypes.c_void_p),
+            )
+            self._call_objc(
+                session,
+                b"setActive:error:",
+                1,
+                None,
+                argtypes=(ctypes.c_int, ctypes.c_void_p),
+            )
+
+            # 2. Initialize AVAudioPlayer with NSURL
+            path_ns = self._call_objc(
+                ns_str_cls,
+                b"stringWithUTF8String:",
+                self.wav_path.encode("utf-8"),
+                argtypes=(ctypes.c_char_p,),
+            )
+            url_cls = self._objc.objc_getClass(b"NSURL")
+            file_url = self._call_objc(
+                url_cls,
+                b"fileURLWithPath:",
+                path_ns,
+                argtypes=(ctypes.c_void_p,),
+            )
+
+            player_cls = self._objc.objc_getClass(b"AVAudioPlayer")
+            player_alloc = self._call_objc(player_cls, b"alloc")
+            player = self._call_objc(
+                player_alloc,
+                b"initWithContentsOfURL:error:",
+                file_url,
+                None,
+                argtypes=(ctypes.c_void_p, ctypes.c_void_p),
+            )
+
+            if not player:
+                self.logger.warning("Failed to initialize native AVAudioPlayer.")
+                return False
+
+            # 3. Set infinite loop (-1) and start playback
+            self._call_objc(
+                player,
+                b"setNumberOfLoops:",
+                -1,
+                argtypes=(ctypes.c_long,),
+            )
+            self._call_objc(player, b"prepareToPlay")
+            started = self._call_objc(player, b"play")
+
+            # Check lowest byte of return value (BOOL in Objective-C is 1-byte signed char)
+            if started and (started & 0xFF):
+                self._player = player
+                self.logger.info(
+                    "Native AVAudioPlayer keep-alive ACTIVE (check iOS Control Center)."
+                )
+                return True
+
+            self.logger.warning(
+                "AVAudioPlayer.play() returned False (audio focus blocked)."
+            )
+            return False
+
         except Exception as exc:
-            self.logger.warning(f"Failed to start background keep-alive: {exc}")
+            self.logger.warning(f"Native AVAudioPlayer keep-alive failed: {exc}")
             return False
 
     def stop(self) -> None:
-        """Terminates the background audio loop cleanly."""
-        if self._proc is None:
-            return
-        if self._proc.poll() is None:
-            self._proc.terminate()
+        """Stops the native AVAudioPlayer cleanly."""
+        if self._player and self._msg_send_addr:
             try:
-                self._proc.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
-                self._proc.kill()
-            self.logger.info("Background keep-alive stopped.")
-        self._proc = None
+                self._call_objc(self._player, b"stop")
+            except Exception:
+                pass
+            self._player = None
+            self.logger.info("Native AVAudioPlayer keep-alive stopped.")
 
 
 def parse_args() -> argparse.Namespace:
