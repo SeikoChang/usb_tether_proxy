@@ -36,6 +36,7 @@ class IosBackgroundKeepAlive:
         """Generates a 1-second 8kHz 8-bit mono silent WAV file using stdlib."""
         if os.path.exists(self.wav_path):
             return
+        logging.info("Creating silent WAV file for background keep-alive: %s", self.wav_path)
         with wave.open(self.wav_path, "w") as wf:
             wf.setnchannels(1)
             wf.setsampwidth(1)
@@ -55,8 +56,12 @@ class IosBackgroundKeepAlive:
             return False
 
         try:
+            self.logger.info(
+                "trying to create silent WAV file for background keep-alive (safe to lock screen or"
+            )
             self._create_silent_wav()
             loop_cmd = f'while true; do play "{self.wav_path}"; done'
+            logging.info("Starting background silent-audio keep-alive loop...")
             self._proc = subprocess.Popen(
                 ["sh", "-c", loop_cmd],
                 stdout=subprocess.DEVNULL,
