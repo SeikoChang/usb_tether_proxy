@@ -358,7 +358,10 @@ class Socks5Server:
         """Start the SOCKS5 server and optional throughput monitor."""
         self.check_environment()
         self._server = await asyncio.start_server(
-            self.handle_client, self.config.host, self.config.port
+            self.handle_client,
+            self.config.host,
+            self.config.port,
+            reuse_address=True,
         )
         self.logger.info(
             "SOCKS5 Server listening on %s:%s (User: '%s')",
